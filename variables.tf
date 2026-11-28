@@ -141,3 +141,50 @@ variable "cors_allowed_origins" {
   description = "Allowed origins for Cloud Storage CORS configuration."
   default     = ["http://localhost:3000", "https://conectanexus.ufps.edu.co"]
 }
+
+# ------------------------------------------------------------------------------
+# External DATABASE_URL Overrides (e.g., Supabase PostgreSQL Swap)
+# ------------------------------------------------------------------------------
+
+variable "service_database_urls" {
+  type        = map(string)
+  description = "Optional map of external DATABASE_URL overrides keyed by service name (auth, profile, challenge, application, notification, moderation). Falls back to Cloud SQL when omitted."
+  sensitive   = true
+  default     = {}
+}
+
+# ------------------------------------------------------------------------------
+# Notification SMTP & Event Secrets
+# ------------------------------------------------------------------------------
+
+variable "smtp_host" {
+  type        = string
+  description = "SMTP relay host for transactional notification emails."
+  default     = "localhost"
+}
+
+variable "smtp_port" {
+  type        = number
+  description = "SMTP port for transactional notification emails."
+  default     = 587
+}
+
+variable "smtp_from_email" {
+  type        = string
+  description = "Default sender email address for transactional notifications."
+  default     = "noreply@conectanexus.ufps.edu.co"
+}
+
+variable "application_event_secret" {
+  type        = string
+  description = "Shared HMAC/secret header used between application and notification services."
+  sensitive   = true
+  default     = "conecta-nexus-application-event-secret"
+}
+
+variable "challenge_event_secret" {
+  type        = string
+  description = "Shared HMAC/secret header used between challenge and notification services."
+  sensitive   = true
+  default     = "conecta-nexus-challenge-event-secret"
+}
