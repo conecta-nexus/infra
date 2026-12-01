@@ -16,13 +16,29 @@ environment = "dev"
 # Artifact Registry repository name
 artifact_registry_repo_id = "conecta-nexus"
 
-# Cloud SQL instance configuration
+# Database Backend Mode
+# Set to true for GCP-managed Cloud SQL, or false for external PostgreSQL (e.g. Supabase)
+use_cloud_sql = true
+
+# Cloud SQL instance configuration (used when use_cloud_sql = true)
 db_instance_name = "conecta-nexus-pg"
 db_edition       = "ENTERPRISE"
 db_tier          = "db-f1-micro"
 db_user          = "postgres"
 # Leave db_password empty to auto-generate a secure random password:
 # db_password    = "your-custom-db-password"
+
+# External PostgreSQL / Supabase overrides (REQUIRED for all 6 services when use_cloud_sql = false)
+# NOTE: For FastAPI asyncpg services (auth, challenge, notification), prefer Supabase Session Pooler
+# (port 5432) with ?ssl=require so IPv4 routing and prepared statements work cleanly on Cloud Run.
+# service_database_urls = {
+#   auth         = "postgresql+asyncpg://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?ssl=require"
+#   profile      = "postgresql://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require"
+#   challenge    = "postgresql+asyncpg://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?ssl=require"
+#   application  = "postgresql://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require"
+#   notification = "postgresql+asyncpg://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?ssl=require"
+#   moderation   = "postgresql://postgres.<ref>:<password>@aws-0-us-east-1.pooler.supabase.com:5432/postgres?sslmode=require"
+# }
 
 # Set to true only AFTER building and pushing container images to Artifact Registry
 deploy_services = false

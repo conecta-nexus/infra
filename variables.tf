@@ -30,6 +30,16 @@ variable "artifact_registry_repo_id" {
 }
 
 # ------------------------------------------------------------------------------
+# Database Backend Toggle (Cloud SQL vs External PostgreSQL / Supabase)
+# ------------------------------------------------------------------------------
+
+variable "use_cloud_sql" {
+  type        = bool
+  description = "When true, provisions a managed Cloud SQL PostgreSQL 16 instance and mounts its Auth Proxy socket in Cloud Run. Set to false when connecting all backend services to external PostgreSQL instances such as Supabase via service_database_urls."
+  default     = true
+}
+
+# ------------------------------------------------------------------------------
 # Cloud SQL (PostgreSQL)
 # ------------------------------------------------------------------------------
 

@@ -14,14 +14,32 @@ locals {
   jwt_private_key = var.jwt_private_key != "" ? var.jwt_private_key : tls_private_key.jwt_key.private_key_pem
   jwt_public_key  = var.jwt_public_key != "" ? var.jwt_public_key : tls_private_key.jwt_key.public_key_pem
 
-  cloudsql_socket = "/cloudsql/${google_sql_database_instance.postgres.connection_name}"
+  cloudsql_connection_name = var.use_cloud_sql ? google_sql_database_instance.postgres[0].connection_name : ""
+  cloudsql_socket          = var.use_cloud_sql ? "/cloudsql/${local.cloudsql_connection_name}" : ""
+  challenge_db_name        = var.use_cloud_sql ? google_sql_database.challenges[0].name : "db_challenges"
+
+  required_db_services = ["auth", "profile", "challenge", "application", "notification", "moderation"]
+  missing_external_db_urls = [
+    for svc in local.required_db_services : svc
+    if trimspace(lookup(var.service_database_urls, svc, "")) == ""
+  ]
+
   service_database_urls = {
     auth         = lookup(var.service_database_urls, "auth", "postgresql+asyncpg://${var.db_user}:${local.db_password}@/db_auth?host=${local.cloudsql_socket}")
     profile      = lookup(var.service_database_urls, "profile", "postgresql://${var.db_user}:${local.db_password}@/db_profiles?host=${local.cloudsql_socket}")
-    challenge    = lookup(var.service_database_urls, "challenge", "postgresql+asyncpg://${var.db_user}:${local.db_password}@/${google_sql_database.challenges.name}?host=${local.cloudsql_socket}")
+    challenge    = lookup(var.service_database_urls, "challenge", "postgresql+asyncpg://${var.db_user}:${local.db_password}@/${local.challenge_db_name}?host=${local.cloudsql_socket}")
     application  = lookup(var.service_database_urls, "application", "postgresql://${var.db_user}:${local.db_password}@/db_applications?host=${local.cloudsql_socket}")
     notification = lookup(var.service_database_urls, "notification", "postgresql+asyncpg://${var.db_user}:${local.db_password}@/db_notifications?host=${local.cloudsql_socket}")
     moderation   = lookup(var.service_database_urls, "moderation", "postgresql://${var.db_user}:${local.db_password}@/db_moderation?host=${local.cloudsql_socket}")
+  }
+}
+
+resource "terraform_data" "database_constraint" {
+  lifecycle {
+    precondition {
+      condition     = var.use_cloud_sql || length(local.missing_external_db_urls) == 0
+      error_message = "When use_cloud_sql = false (e.g. Supabase), service_database_urls must define non-empty URLs for all services: auth, profile, challenge, application, notification, moderation."
+    }
   }
 }
 
@@ -38,10 +56,13 @@ resource "google_cloud_run_v2_service" "auth" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.postgres.connection_name]
+    dynamic "volumes" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [local.cloudsql_connection_name]
+        }
       }
     }
 
@@ -52,9 +73,12 @@ resource "google_cloud_run_v2_service" "auth" {
         container_port = 8000
       }
 
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = var.use_cloud_sql ? [1] : []
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
 
       env {
@@ -92,6 +116,7 @@ resource "google_cloud_run_v2_service" "auth" {
   }
 
   depends_on = [
+    terraform_data.database_constraint,
     google_sql_database.databases,
     google_sql_user.db_user,
     google_project_service.services["run.googleapis.com"]
@@ -111,10 +136,13 @@ resource "google_cloud_run_v2_service" "profile" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.postgres.connection_name]
+    dynamic "volumes" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [local.cloudsql_connection_name]
+        }
       }
     }
 
@@ -125,9 +153,12 @@ resource "google_cloud_run_v2_service" "profile" {
         container_port = 8000
       }
 
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = var.use_cloud_sql ? [1] : []
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
 
       env {
@@ -150,25 +181,18 @@ resource "google_cloud_run_v2_service" "profile" {
         name  = "DATABASE_URL"
         value = local.service_database_urls["profile"]
       }
-      env {
-        name  = "POSTGRES_DB"
-        value = "db_profiles"
-      }
-      env {
-        name  = "POSTGRES_USER"
-        value = var.db_user
-      }
-      env {
-        name  = "POSTGRES_PASSWORD"
-        value = local.db_password
-      }
-      env {
-        name  = "POSTGRES_HOST"
-        value = "/cloudsql/${google_sql_database_instance.postgres.connection_name}"
-      }
-      env {
-        name  = "POSTGRES_PORT"
-        value = "5432"
+      dynamic "env" {
+        for_each = var.use_cloud_sql ? {
+          POSTGRES_DB       = "db_profiles"
+          POSTGRES_USER     = var.db_user
+          POSTGRES_PASSWORD = local.db_password
+          POSTGRES_HOST     = local.cloudsql_socket
+          POSTGRES_PORT     = "5432"
+        } : {}
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       env {
         name  = "JWT_PUBLIC_KEY"
@@ -185,6 +209,7 @@ resource "google_cloud_run_v2_service" "profile" {
   }
 
   depends_on = [
+    terraform_data.database_constraint,
     google_sql_database.databases,
     google_sql_user.db_user,
     google_project_service.services["run.googleapis.com"]
@@ -353,10 +378,13 @@ resource "google_cloud_run_v2_service" "challenge" {
       egress    = "PRIVATE_RANGES_ONLY"
     }
 
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.postgres.connection_name]
+    dynamic "volumes" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [local.cloudsql_connection_name]
+        }
       }
     }
 
@@ -367,9 +395,12 @@ resource "google_cloud_run_v2_service" "challenge" {
         container_port = 8000
       }
 
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = var.use_cloud_sql ? [1] : []
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
 
       env {
@@ -415,6 +446,7 @@ resource "google_cloud_run_v2_service" "challenge" {
   }
 
   depends_on = [
+    terraform_data.database_constraint,
     google_sql_database.databases,
     google_sql_database.challenges,
     google_sql_user.db_user,
@@ -436,10 +468,13 @@ resource "google_cloud_run_v2_service" "application" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.postgres.connection_name]
+    dynamic "volumes" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [local.cloudsql_connection_name]
+        }
       }
     }
 
@@ -450,9 +485,12 @@ resource "google_cloud_run_v2_service" "application" {
         container_port = 8000
       }
 
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = var.use_cloud_sql ? [1] : []
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
 
       env {
@@ -475,25 +513,18 @@ resource "google_cloud_run_v2_service" "application" {
         name  = "DATABASE_URL"
         value = local.service_database_urls["application"]
       }
-      env {
-        name  = "POSTGRES_DB"
-        value = "db_applications"
-      }
-      env {
-        name  = "POSTGRES_USER"
-        value = var.db_user
-      }
-      env {
-        name  = "POSTGRES_PASSWORD"
-        value = local.db_password
-      }
-      env {
-        name  = "POSTGRES_HOST"
-        value = "/cloudsql/${google_sql_database_instance.postgres.connection_name}"
-      }
-      env {
-        name  = "POSTGRES_PORT"
-        value = "5432"
+      dynamic "env" {
+        for_each = var.use_cloud_sql ? {
+          POSTGRES_DB       = "db_applications"
+          POSTGRES_USER     = var.db_user
+          POSTGRES_PASSWORD = local.db_password
+          POSTGRES_HOST     = local.cloudsql_socket
+          POSTGRES_PORT     = "5432"
+        } : {}
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       env {
         name  = "JWT_PUBLIC_KEY"
@@ -530,6 +561,7 @@ resource "google_cloud_run_v2_service" "application" {
   }
 
   depends_on = [
+    terraform_data.database_constraint,
     google_sql_database.databases,
     google_sql_user.db_user,
     google_cloud_run_v2_service.challenge,
@@ -552,10 +584,13 @@ resource "google_cloud_run_v2_service" "notification" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.postgres.connection_name]
+    dynamic "volumes" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [local.cloudsql_connection_name]
+        }
       }
     }
 
@@ -566,9 +601,12 @@ resource "google_cloud_run_v2_service" "notification" {
         container_port = 8000
       }
 
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = var.use_cloud_sql ? [1] : []
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
 
       env {
@@ -622,6 +660,7 @@ resource "google_cloud_run_v2_service" "notification" {
   }
 
   depends_on = [
+    terraform_data.database_constraint,
     google_sql_database.databases,
     google_sql_user.db_user,
     google_cloud_run_v2_service.frontend,
@@ -642,10 +681,13 @@ resource "google_cloud_run_v2_service" "moderation" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
-    volumes {
-      name = "cloudsql"
-      cloud_sql_instance {
-        instances = [google_sql_database_instance.postgres.connection_name]
+    dynamic "volumes" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        name = "cloudsql"
+        cloud_sql_instance {
+          instances = [local.cloudsql_connection_name]
+        }
       }
     }
 
@@ -656,9 +698,12 @@ resource "google_cloud_run_v2_service" "moderation" {
         container_port = 8000
       }
 
-      volume_mounts {
-        name       = "cloudsql"
-        mount_path = "/cloudsql"
+      dynamic "volume_mounts" {
+        for_each = var.use_cloud_sql ? [1] : []
+        content {
+          name       = "cloudsql"
+          mount_path = "/cloudsql"
+        }
       }
 
       env {
@@ -681,25 +726,18 @@ resource "google_cloud_run_v2_service" "moderation" {
         name  = "DATABASE_URL"
         value = local.service_database_urls["moderation"]
       }
-      env {
-        name  = "POSTGRES_DB"
-        value = "db_moderation"
-      }
-      env {
-        name  = "POSTGRES_USER"
-        value = var.db_user
-      }
-      env {
-        name  = "POSTGRES_PASSWORD"
-        value = local.db_password
-      }
-      env {
-        name  = "POSTGRES_HOST"
-        value = "/cloudsql/${google_sql_database_instance.postgres.connection_name}"
-      }
-      env {
-        name  = "POSTGRES_PORT"
-        value = "5432"
+      dynamic "env" {
+        for_each = var.use_cloud_sql ? {
+          POSTGRES_DB       = "db_moderation"
+          POSTGRES_USER     = var.db_user
+          POSTGRES_PASSWORD = local.db_password
+          POSTGRES_HOST     = local.cloudsql_socket
+          POSTGRES_PORT     = "5432"
+        } : {}
+        content {
+          name  = env.key
+          value = env.value
+        }
       }
       env {
         name  = "JWT_PUBLIC_KEY"
@@ -728,6 +766,7 @@ resource "google_cloud_run_v2_service" "moderation" {
   }
 
   depends_on = [
+    terraform_data.database_constraint,
     google_sql_database.databases,
     google_sql_user.db_user,
     google_cloud_run_v2_service.auth,

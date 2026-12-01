@@ -3,18 +3,22 @@
 # ==============================================================================
 
 resource "random_id" "db_suffix" {
+  count       = var.use_cloud_sql ? 1 : 0
   byte_length = 3
 }
 
 resource "random_password" "generated_password" {
+  count   = var.use_cloud_sql ? 1 : 0
   length  = 20
   special = false
 }
 
 locals {
-  db_password = var.db_password != "" ? var.db_password : random_password.generated_password.result
+  db_password = var.db_password != "" ? var.db_password : (
+    var.use_cloud_sql ? random_password.generated_password[0].result : ""
+  )
 
-  # All microservice databases to provision
+  # All microservice databases to provision when use_cloud_sql = true
   microservice_databases = [
     "db_auth",          # Auth microservice
     "db_profiles",      # Profile microservice
@@ -25,7 +29,8 @@ locals {
 }
 
 resource "google_sql_database_instance" "postgres" {
-  name             = "${var.db_instance_name}-${random_id.db_suffix.hex}"
+  count            = var.use_cloud_sql ? 1 : 0
+  name             = "${var.db_instance_name}-${random_id.db_suffix[0].hex}"
   database_version = "POSTGRES_16"
   region           = var.region
 
@@ -76,28 +81,31 @@ resource "google_sql_database_instance" "postgres" {
 
 # Microservice Database User
 resource "google_sql_user" "db_user" {
+  count    = var.use_cloud_sql ? 1 : 0
   name     = var.db_user
-  instance = google_sql_database_instance.postgres.name
+  instance = google_sql_database_instance.postgres[0].name
   password = local.db_password
 }
 
 # Cloud SQL IAM Database User for Challenge / Cloud Run Service Account
 resource "google_sql_user" "iam_challenge_sa_user" {
+  count    = var.use_cloud_sql ? 1 : 0
   name     = trimsuffix(google_service_account.cloud_run_sa.email, ".gserviceaccount.com")
-  instance = google_sql_database_instance.postgres.name
+  instance = google_sql_database_instance.postgres[0].name
   type     = "CLOUD_IAM_SERVICE_ACCOUNT"
 }
 
 # Dedicated database resource for Challenge microservice
 resource "google_sql_database" "challenges" {
+  count    = var.use_cloud_sql ? 1 : 0
   name     = "db_challenges"
-  instance = google_sql_database_instance.postgres.name
+  instance = google_sql_database_instance.postgres[0].name
 }
 
 # Provision databases for each microservice declaratively
 resource "google_sql_database" "databases" {
-  for_each = toset(local.microservice_databases)
+  for_each = var.use_cloud_sql ? toset(local.microservice_databases) : toset([])
 
   name     = each.key
-  instance = google_sql_database_instance.postgres.name
+  instance = google_sql_database_instance.postgres[0].name
 }
