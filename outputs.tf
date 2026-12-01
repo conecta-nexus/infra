@@ -77,6 +77,16 @@ output "application_service_url" {
   value       = var.deploy_services ? google_cloud_run_v2_service.application[0].uri : "Not deployed yet (Phase 1)."
 }
 
+output "notification_service_url" {
+  description = "Direct URL for the Notification microservice."
+  value       = var.deploy_services ? google_cloud_run_v2_service.notification[0].uri : "Not deployed yet (Phase 1)."
+}
+
+output "moderation_service_url" {
+  description = "Direct URL for the Moderation microservice."
+  value       = var.deploy_services ? google_cloud_run_v2_service.moderation[0].uri : "Not deployed yet (Phase 1)."
+}
+
 # ------------------------------------------------------------------------------
 # Cloud Storage Outputs
 # ------------------------------------------------------------------------------

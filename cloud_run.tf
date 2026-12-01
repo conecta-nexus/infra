@@ -13,6 +13,16 @@ resource "tls_private_key" "jwt_key" {
 locals {
   jwt_private_key = var.jwt_private_key != "" ? var.jwt_private_key : tls_private_key.jwt_key.private_key_pem
   jwt_public_key  = var.jwt_public_key != "" ? var.jwt_public_key : tls_private_key.jwt_key.public_key_pem
+
+  cloudsql_socket = "/cloudsql/${google_sql_database_instance.postgres.connection_name}"
+  service_database_urls = {
+    auth         = lookup(var.service_database_urls, "auth", "postgresql+asyncpg://${var.db_user}:${local.db_password}@/db_auth?host=${local.cloudsql_socket}")
+    profile      = lookup(var.service_database_urls, "profile", "postgresql://${var.db_user}:${local.db_password}@/db_profiles?host=${local.cloudsql_socket}")
+    challenge    = lookup(var.service_database_urls, "challenge", "postgresql+asyncpg://${var.db_user}:${local.db_password}@/${google_sql_database.challenges.name}?host=${local.cloudsql_socket}")
+    application  = lookup(var.service_database_urls, "application", "postgresql://${var.db_user}:${local.db_password}@/db_applications?host=${local.cloudsql_socket}")
+    notification = lookup(var.service_database_urls, "notification", "postgresql+asyncpg://${var.db_user}:${local.db_password}@/db_notifications?host=${local.cloudsql_socket}")
+    moderation   = lookup(var.service_database_urls, "moderation", "postgresql://${var.db_user}:${local.db_password}@/db_moderation?host=${local.cloudsql_socket}")
+  }
 }
 
 # ------------------------------------------------------------------------------
@@ -61,7 +71,7 @@ resource "google_cloud_run_v2_service" "auth" {
       }
       env {
         name  = "DATABASE_URL"
-        value = "postgresql+asyncpg://${var.db_user}:${local.db_password}@/db_auth?host=/cloudsql/${google_sql_database_instance.postgres.connection_name}"
+        value = local.service_database_urls["auth"]
       }
       env {
         name  = "JWT_PRIVATE_KEY"
@@ -135,6 +145,10 @@ resource "google_cloud_run_v2_service" "profile" {
       env {
         name  = "DJANGO_SECRET_KEY"
         value = var.django_secret_key
+      }
+      env {
+        name  = "DATABASE_URL"
+        value = local.service_database_urls["profile"]
       }
       env {
         name  = "POSTGRES_DB"
@@ -265,6 +279,14 @@ resource "google_cloud_run_v2_service" "gateway" {
         value = google_cloud_run_v2_service.application[0].uri
       }
       env {
+        name  = "NOTIFICATION_URL"
+        value = google_cloud_run_v2_service.notification[0].uri
+      }
+      env {
+        name  = "MODERATION_URL"
+        value = google_cloud_run_v2_service.moderation[0].uri
+      }
+      env {
         name  = "FRONTEND_URL"
         value = google_cloud_run_v2_service.frontend[0].uri
       }
@@ -283,6 +305,8 @@ resource "google_cloud_run_v2_service" "gateway" {
     google_cloud_run_v2_service.profile,
     google_cloud_run_v2_service.challenge,
     google_cloud_run_v2_service.application,
+    google_cloud_run_v2_service.notification,
+    google_cloud_run_v2_service.moderation,
     google_cloud_run_v2_service.frontend,
     google_project_service.services["run.googleapis.com"]
   ]
@@ -362,7 +386,7 @@ resource "google_cloud_run_v2_service" "challenge" {
       }
       env {
         name  = "DATABASE_URL"
-        value = "postgresql+asyncpg://${var.db_user}:${local.db_password}@/${google_sql_database.challenges.name}?host=/cloudsql/${google_sql_database_instance.postgres.connection_name}"
+        value = local.service_database_urls["challenge"]
       }
       env {
         name  = "JWT_PUBLIC_KEY"
@@ -449,7 +473,7 @@ resource "google_cloud_run_v2_service" "application" {
       }
       env {
         name  = "DATABASE_URL"
-        value = "postgresql://${var.db_user}:${local.db_password}@/db_applications?host=/cloudsql/${google_sql_database_instance.postgres.connection_name}"
+        value = local.service_database_urls["application"]
       }
       env {
         name  = "POSTGRES_DB"
@@ -480,6 +504,18 @@ resource "google_cloud_run_v2_service" "application" {
         value = google_cloud_run_v2_service.challenge[0].uri
       }
       env {
+        name  = "PROFILE_SERVICE_URL"
+        value = google_cloud_run_v2_service.profile[0].uri
+      }
+      env {
+        name  = "NOTIFICATION_SERVICE_URL"
+        value = google_cloud_run_v2_service.notification[0].uri
+      }
+      env {
+        name  = "APPLICATION_EVENT_SECRET"
+        value = var.application_event_secret
+      }
+      env {
         name  = "CHALLENGE_SERVICE_TIMEOUT_SECONDS"
         value = "5.0"
       }
@@ -496,6 +532,205 @@ resource "google_cloud_run_v2_service" "application" {
   depends_on = [
     google_sql_database.databases,
     google_sql_user.db_user,
+    google_cloud_run_v2_service.challenge,
+    google_cloud_run_v2_service.profile,
+    google_cloud_run_v2_service.notification,
+    google_project_service.services["run.googleapis.com"]
+  ]
+}
+
+# ------------------------------------------------------------------------------
+# 7. Microservice: Notification (FastAPI + SQLAlchemy Async + uv)
+# ------------------------------------------------------------------------------
+resource "google_cloud_run_v2_service" "notification" {
+  count               = var.deploy_services ? 1 : 0
+  name                = "conecta-notification"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+
+  template {
+    service_account = google_service_account.cloud_run_sa.email
+
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.postgres.connection_name]
+      }
+    }
+
+    containers {
+      image = "${local.artifact_repo_url}/notification:${var.image_tag}"
+
+      ports {
+        container_port = 8000
+      }
+
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
+      }
+
+      env {
+        name  = "PYTHONUNBUFFERED"
+        value = "1"
+      }
+      env {
+        name  = "APP_ENV"
+        value = "production"
+      }
+      env {
+        name  = "DATABASE_URL"
+        value = local.service_database_urls["notification"]
+      }
+      env {
+        name  = "JWT_PUBLIC_KEY"
+        value = local.jwt_public_key
+      }
+      env {
+        name  = "SMTP_HOST"
+        value = var.smtp_host
+      }
+      env {
+        name  = "SMTP_PORT"
+        value = tostring(var.smtp_port)
+      }
+      env {
+        name  = "SMTP_FROM_EMAIL"
+        value = var.smtp_from_email
+      }
+      env {
+        name  = "FRONTEND_BASE_URL"
+        value = google_cloud_run_v2_service.frontend[0].uri
+      }
+      env {
+        name  = "APPLICATION_EVENT_SECRET"
+        value = var.application_event_secret
+      }
+      env {
+        name  = "CHALLENGE_EVENT_SECRET"
+        value = var.challenge_event_secret
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_sql_database.databases,
+    google_sql_user.db_user,
+    google_cloud_run_v2_service.frontend,
+    google_project_service.services["run.googleapis.com"]
+  ]
+}
+
+# ------------------------------------------------------------------------------
+# 8. Microservice: Moderation (Django + DRF + uv)
+# ------------------------------------------------------------------------------
+resource "google_cloud_run_v2_service" "moderation" {
+  count               = var.deploy_services ? 1 : 0
+  name                = "conecta-moderation"
+  location            = var.region
+  ingress             = "INGRESS_TRAFFIC_ALL"
+  deletion_protection = false
+
+  template {
+    service_account = google_service_account.cloud_run_sa.email
+
+    volumes {
+      name = "cloudsql"
+      cloud_sql_instance {
+        instances = [google_sql_database_instance.postgres.connection_name]
+      }
+    }
+
+    containers {
+      image = "${local.artifact_repo_url}/moderation:${var.image_tag}"
+
+      ports {
+        container_port = 8000
+      }
+
+      volume_mounts {
+        name       = "cloudsql"
+        mount_path = "/cloudsql"
+      }
+
+      env {
+        name  = "PYTHONUNBUFFERED"
+        value = "1"
+      }
+      env {
+        name  = "DEBUG"
+        value = "False"
+      }
+      env {
+        name  = "ALLOWED_HOSTS"
+        value = "*"
+      }
+      env {
+        name  = "SECRET_KEY"
+        value = var.django_secret_key
+      }
+      env {
+        name  = "DATABASE_URL"
+        value = local.service_database_urls["moderation"]
+      }
+      env {
+        name  = "POSTGRES_DB"
+        value = "db_moderation"
+      }
+      env {
+        name  = "POSTGRES_USER"
+        value = var.db_user
+      }
+      env {
+        name  = "POSTGRES_PASSWORD"
+        value = local.db_password
+      }
+      env {
+        name  = "POSTGRES_HOST"
+        value = "/cloudsql/${google_sql_database_instance.postgres.connection_name}"
+      }
+      env {
+        name  = "POSTGRES_PORT"
+        value = "5432"
+      }
+      env {
+        name  = "JWT_PUBLIC_KEY"
+        value = local.jwt_public_key
+      }
+      env {
+        name  = "CHALLENGE_SERVICE_URL"
+        value = google_cloud_run_v2_service.challenge[0].uri
+      }
+      env {
+        name  = "AUTH_SERVICE_URL"
+        value = google_cloud_run_v2_service.auth[0].uri
+      }
+      env {
+        name  = "SERVICE_TIMEOUT_SECONDS"
+        value = "5.0"
+      }
+
+      resources {
+        limits = {
+          cpu    = "1"
+          memory = "512Mi"
+        }
+      }
+    }
+  }
+
+  depends_on = [
+    google_sql_database.databases,
+    google_sql_user.db_user,
+    google_cloud_run_v2_service.auth,
     google_cloud_run_v2_service.challenge,
     google_project_service.services["run.googleapis.com"]
   ]
@@ -559,6 +794,24 @@ resource "google_cloud_run_v2_service_iam_member" "public_application" {
   member   = "allUsers"
 }
 
+resource "google_cloud_run_v2_service_iam_member" "public_notification" {
+  count    = var.deploy_services ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.notification[0].name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "public_moderation" {
+  count    = var.deploy_services ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.moderation[0].name
+  role     = "roles/run.invoker"
+  member   = "allUsers"
+}
+
 # ------------------------------------------------------------------------------
 # Service-to-Service Access Permissions (Gateway Runtime SA -> Microservices)
 # ------------------------------------------------------------------------------
@@ -577,6 +830,24 @@ resource "google_cloud_run_v2_service_iam_member" "application_invoker" {
   project  = var.project_id
   location = var.region
   name     = google_cloud_run_v2_service.application[0].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.cloud_run_sa.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "notification_invoker" {
+  count    = var.deploy_services ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.notification[0].name
+  role     = "roles/run.invoker"
+  member   = "serviceAccount:${google_service_account.cloud_run_sa.email}"
+}
+
+resource "google_cloud_run_v2_service_iam_member" "moderation_invoker" {
+  count    = var.deploy_services ? 1 : 0
+  project  = var.project_id
+  location = var.region
+  name     = google_cloud_run_v2_service.moderation[0].name
   role     = "roles/run.invoker"
   member   = "serviceAccount:${google_service_account.cloud_run_sa.email}"
 }
