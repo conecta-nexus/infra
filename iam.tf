@@ -15,6 +15,7 @@ resource "google_service_account" "cloud_run_sa" {
 
 # Grant Cloud SQL Client permission so Cloud Run instances can connect via Cloud SQL Auth Proxy
 resource "google_project_iam_member" "cloudsql_client" {
+  count   = var.use_cloud_sql ? 1 : 0
   project = var.project_id
   role    = "roles/cloudsql.client"
   member  = "serviceAccount:${google_service_account.cloud_run_sa.email}"
@@ -22,6 +23,7 @@ resource "google_project_iam_member" "cloudsql_client" {
 
 # Grant Cloud SQL Instance User permission for IAM database authentication
 resource "google_project_iam_member" "cloudsql_instance_user" {
+  count   = var.use_cloud_sql ? 1 : 0
   project = var.project_id
   role    = "roles/cloudsql.instanceUser"
   member  = "serviceAccount:${google_service_account.cloud_run_sa.email}"

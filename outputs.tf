@@ -16,31 +16,36 @@ output "artifact_registry_repository_url" {
 }
 
 # ------------------------------------------------------------------------------
-# Cloud SQL Outputs
+# Database Outputs (Cloud SQL vs External / Supabase)
 # ------------------------------------------------------------------------------
+output "database_backend" {
+  description = "Active database backend mode ('cloud_sql' or 'external')."
+  value       = var.use_cloud_sql ? "cloud_sql" : "external"
+}
+
 output "cloud_sql_instance_name" {
-  description = "The name of the Cloud SQL PostgreSQL instance."
-  value       = google_sql_database_instance.postgres.name
+  description = "The name of the Cloud SQL PostgreSQL instance (null when use_cloud_sql = false)."
+  value       = var.use_cloud_sql ? google_sql_database_instance.postgres[0].name : null
 }
 
 output "cloud_sql_connection_name" {
-  description = "Connection name for the Cloud SQL instance (used by Cloud Run and proxy)."
-  value       = google_sql_database_instance.postgres.connection_name
+  description = "Connection name for the Cloud SQL instance (null when use_cloud_sql = false)."
+  value       = var.use_cloud_sql ? google_sql_database_instance.postgres[0].connection_name : null
 }
 
 output "cloud_sql_public_ip" {
-  description = "The public IPv4 address of the Cloud SQL instance."
-  value       = google_sql_database_instance.postgres.public_ip_address
+  description = "The public IPv4 address of the Cloud SQL instance (null when use_cloud_sql = false)."
+  value       = var.use_cloud_sql ? google_sql_database_instance.postgres[0].public_ip_address : null
 }
 
 output "database_user" {
-  description = "Database username configured for microservices."
-  value       = var.db_user
+  description = "Database username configured for Cloud SQL microservices (null when use_cloud_sql = false)."
+  value       = var.use_cloud_sql ? var.db_user : null
 }
 
 output "database_password" {
-  description = "Database user password (sensitive)."
-  value       = local.db_password
+  description = "Database user password for Cloud SQL (sensitive, null when use_cloud_sql = false)."
+  value       = var.use_cloud_sql ? local.db_password : null
   sensitive   = true
 }
 
