@@ -149,7 +149,13 @@ variable "challenge_vpc_max_instances" {
 variable "cors_allowed_origins" {
   type        = list(string)
   description = "Allowed origins for Cloud Storage CORS configuration."
-  default     = ["http://localhost:3000", "https://conectanexus.ufps.edu.co"]
+  default     = ["http://localhost:3000", "http://localhost:8080", "https://conectanexus.ufps.edu.co"]
+}
+
+variable "frontend_base_url" {
+  type        = string
+  description = "Optional canonical frontend/gateway origin used for notification email CTAs (e.g., a custom domain). When empty, defaults to the deployed conecta-gateway Cloud Run URL."
+  default     = ""
 }
 
 # ------------------------------------------------------------------------------
@@ -169,8 +175,8 @@ variable "service_database_urls" {
 
 variable "smtp_host" {
   type        = string
-  description = "SMTP relay host for transactional notification emails."
-  default     = "localhost"
+  description = "SMTP relay host for transactional notification emails. Leave empty when using Mailtrap API or disabling SMTP."
+  default     = ""
 }
 
 variable "smtp_port" {
@@ -179,10 +185,48 @@ variable "smtp_port" {
   default     = 587
 }
 
+variable "smtp_tls_mode" {
+  type        = string
+  description = "SMTP TLS transport mode (plain, starttls, or tls). Production deployments with SMTP_HOST set require starttls or tls."
+  default     = "starttls"
+}
+
+variable "smtp_username" {
+  type        = string
+  description = "Optional SMTP authentication username."
+  default     = ""
+}
+
+variable "smtp_password" {
+  type        = string
+  description = "Optional SMTP authentication password."
+  sensitive   = true
+  default     = ""
+}
+
 variable "smtp_from_email" {
   type        = string
   description = "Default sender email address for transactional notifications."
   default     = "noreply@conectanexus.ufps.edu.co"
+}
+
+variable "mailtrap_api_token" {
+  type        = string
+  description = "Optional Mailtrap Email Sending / Sandbox API token used by the notification service."
+  sensitive   = true
+  default     = ""
+}
+
+variable "mailtrap_sandbox" {
+  type        = bool
+  description = "When true, routes Mailtrap API delivery to the configured Mailtrap Sandbox inbox."
+  default     = false
+}
+
+variable "mailtrap_sandbox_id" {
+  type        = string
+  description = "Mailtrap Sandbox inbox ID required when mailtrap_sandbox = true."
+  default     = ""
 }
 
 variable "application_event_secret" {

@@ -14,6 +14,9 @@ locals {
   jwt_private_key = var.jwt_private_key != "" ? var.jwt_private_key : tls_private_key.jwt_key.private_key_pem
   jwt_public_key  = var.jwt_public_key != "" ? var.jwt_public_key : tls_private_key.jwt_key.public_key_pem
 
+  gateway_default_url = "https://conecta-gateway-${data.google_project.current.number}.${var.region}.run.app"
+  frontend_base_url   = trimspace(var.frontend_base_url) != "" ? trimspace(var.frontend_base_url) : local.gateway_default_url
+
   cloudsql_connection_name = var.use_cloud_sql ? google_sql_database_instance.postgres[0].connection_name : ""
   cloudsql_socket          = var.use_cloud_sql ? "/cloudsql/${local.cloudsql_connection_name}" : ""
   challenge_db_name        = var.use_cloud_sql ? google_sql_database.challenges[0].name : "db_challenges"
@@ -341,7 +344,7 @@ resource "google_cloud_run_v2_service" "gateway" {
 # Serverless VPC Access Connector: Challenge
 # ------------------------------------------------------------------------------
 resource "google_vpc_access_connector" "challenge" {
-  count         = var.deploy_services ? 1 : 0
+  count         = (var.deploy_services && var.use_cloud_sql) ? 1 : 0
   name          = "conecta-challenge-vpc"
   region        = var.region
   network       = var.challenge_vpc_network
@@ -373,9 +376,12 @@ resource "google_cloud_run_v2_service" "challenge" {
       max_instance_count = 5
     }
 
-    vpc_access {
-      connector = google_vpc_access_connector.challenge[0].id
-      egress    = "PRIVATE_RANGES_ONLY"
+    dynamic "vpc_access" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        connector = google_vpc_access_connector.challenge[0].id
+        egress    = "PRIVATE_RANGES_ONLY"
+      }
     }
 
     dynamic "volumes" {
@@ -434,6 +440,26 @@ resource "google_cloud_run_v2_service" "challenge" {
       env {
         name  = "STORAGE_BUCKET"
         value = google_storage_bucket.challenge_attachments.name
+      }
+      env {
+        name  = "STORAGE_ENDPOINT"
+        value = "storage.googleapis.com"
+      }
+      env {
+        name  = "STORAGE_SECURE"
+        value = "true"
+      }
+      env {
+        name  = "STORAGE_REGION"
+        value = var.region
+      }
+      env {
+        name  = "STORAGE_ACCESS_KEY"
+        value = google_storage_hmac_key.challenge_storage_hmac.access_id
+      }
+      env {
+        name  = "STORAGE_SECRET_KEY"
+        value = google_storage_hmac_key.challenge_storage_hmac.secret
       }
 
       resources {
@@ -634,12 +660,36 @@ resource "google_cloud_run_v2_service" "notification" {
         value = tostring(var.smtp_port)
       }
       env {
+        name  = "SMTP_TLS_MODE"
+        value = var.smtp_tls_mode
+      }
+      env {
+        name  = "SMTP_USERNAME"
+        value = var.smtp_username
+      }
+      env {
+        name  = "SMTP_PASSWORD"
+        value = var.smtp_password
+      }
+      env {
         name  = "SMTP_FROM_EMAIL"
         value = var.smtp_from_email
       }
       env {
+        name  = "MAILTRAP_API_TOKEN"
+        value = var.mailtrap_api_token
+      }
+      env {
+        name  = "MAILTRAP_SANDBOX"
+        value = tostring(var.mailtrap_sandbox)
+      }
+      env {
+        name  = "MAILTRAP_SANDBOX_ID"
+        value = var.mailtrap_sandbox_id
+      }
+      env {
         name  = "FRONTEND_BASE_URL"
-        value = google_cloud_run_v2_service.frontend[0].uri
+        value = local.frontend_base_url
       }
       env {
         name  = "APPLICATION_EVENT_SECRET"
