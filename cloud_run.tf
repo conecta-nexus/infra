@@ -870,7 +870,7 @@ resource "google_cloud_run_v2_service" "moderation" {
       }
       env {
         name  = "SERVICE_TIMEOUT_SECONDS"
-        value = "5.0"
+        value = "10.0"
       }
 
       resources {
