@@ -869,6 +869,10 @@ resource "google_cloud_run_v2_service" "moderation" {
         value = google_cloud_run_v2_service.auth[0].uri
       }
       env {
+        name  = "PROFILE_SERVICE_URL"
+        value = google_cloud_run_v2_service.profile[0].uri
+      }
+      env {
         name  = "SERVICE_TIMEOUT_SECONDS"
         value = "10.0"
       }
@@ -887,6 +891,7 @@ resource "google_cloud_run_v2_service" "moderation" {
     google_sql_database.databases,
     google_sql_user.db_user,
     google_cloud_run_v2_service.auth,
+    google_cloud_run_v2_service.profile,
     google_cloud_run_v2_service.challenge,
     google_project_service.services["run.googleapis.com"]
   ]
