@@ -9,11 +9,11 @@ locals {
       "cloudbuild.googleapis.com",       # Cloud Build for container builds
       "run.googleapis.com",              # Cloud Run for serverless container deployment
       "iam.googleapis.com",              # Identity and Access Management
+      "iamcredentials.googleapis.com",   # IAM Credentials API (GCS V4 signed URLs via signBlob)
       "secretmanager.googleapis.com",    # Secret Manager (optional secret storage)
-      "vpcaccess.googleapis.com",        # Serverless VPC Access API for VPC connectors
       "storage.googleapis.com",          # Cloud Storage API for technical attachments
     ],
-    var.use_cloud_sql ? ["sqladmin.googleapis.com"] : []
+    var.use_cloud_sql ? ["sqladmin.googleapis.com", "vpcaccess.googleapis.com"] : []
   )
 }
 

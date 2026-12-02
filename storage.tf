@@ -11,7 +11,7 @@ resource "google_storage_bucket" "challenge_attachments" {
   force_destroy               = var.environment != "prod"
 
   cors {
-    origin          = var.cors_allowed_origins
+    origin          = distinct(concat(var.cors_allowed_origins, [local.frontend_base_url]))
     method          = ["GET", "PUT", "POST", "HEAD"]
     response_header = ["*"]
     max_age_seconds = 3600

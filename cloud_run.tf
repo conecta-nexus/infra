@@ -14,6 +14,9 @@ locals {
   jwt_private_key = var.jwt_private_key != "" ? var.jwt_private_key : tls_private_key.jwt_key.private_key_pem
   jwt_public_key  = var.jwt_public_key != "" ? var.jwt_public_key : tls_private_key.jwt_key.public_key_pem
 
+  gateway_default_url = "https://conecta-gateway-${data.google_project.current.number}.${var.region}.run.app"
+  frontend_base_url   = trimspace(var.frontend_base_url) != "" ? trimspace(var.frontend_base_url) : local.gateway_default_url
+
   cloudsql_connection_name = var.use_cloud_sql ? google_sql_database_instance.postgres[0].connection_name : ""
   cloudsql_socket          = var.use_cloud_sql ? "/cloudsql/${local.cloudsql_connection_name}" : ""
   challenge_db_name        = var.use_cloud_sql ? google_sql_database.challenges[0].name : "db_challenges"
@@ -43,6 +46,15 @@ resource "terraform_data" "database_constraint" {
   }
 }
 
+resource "terraform_data" "internal_service_token_constraint" {
+  lifecycle {
+    precondition {
+      condition     = !var.deploy_services || trimspace(var.internal_service_token) != ""
+      error_message = "When deploy_services = true, internal_service_token must be set (a signed RS256 service JWT matching jwt_public_key). Run python3 scripts/generate_jwt_tfvars.py to generate a keypair + service token."
+    }
+  }
+}
+
 # ------------------------------------------------------------------------------
 # 1. Microservice: Auth (FastAPI + uv)
 # ------------------------------------------------------------------------------
@@ -55,6 +67,11 @@ resource "google_cloud_run_v2_service" "auth" {
 
   template {
     service_account = google_service_account.cloud_run_sa.email
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
 
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
@@ -92,6 +109,14 @@ resource "google_cloud_run_v2_service" "auth" {
       env {
         name  = "DB_ECHO"
         value = "false"
+      }
+      env {
+        name  = "DB_POOL_SIZE"
+        value = "2"
+      }
+      env {
+        name  = "DB_MAX_OVERFLOW"
+        value = "2"
       }
       env {
         name  = "DATABASE_URL"
@@ -136,6 +161,11 @@ resource "google_cloud_run_v2_service" "profile" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
+
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
       content {
@@ -176,6 +206,10 @@ resource "google_cloud_run_v2_service" "profile" {
       env {
         name  = "DJANGO_SECRET_KEY"
         value = var.django_secret_key
+      }
+      env {
+        name  = "POSTGRES_CONN_MAX_AGE"
+        value = "0"
       }
       env {
         name  = "DATABASE_URL"
@@ -251,6 +285,10 @@ resource "google_cloud_run_v2_service" "frontend" {
       env {
         name  = "NUXT_PUBLIC_API_BASE"
         value = "/api/v1"
+      }
+      env {
+        name  = "NUXT_SSR_API_BASE"
+        value = "${local.frontend_base_url}/api/v1"
       }
 
       resources {
@@ -341,7 +379,7 @@ resource "google_cloud_run_v2_service" "gateway" {
 # Serverless VPC Access Connector: Challenge
 # ------------------------------------------------------------------------------
 resource "google_vpc_access_connector" "challenge" {
-  count         = var.deploy_services ? 1 : 0
+  count         = (var.deploy_services && var.use_cloud_sql) ? 1 : 0
   name          = "conecta-challenge-vpc"
   region        = var.region
   network       = var.challenge_vpc_network
@@ -370,12 +408,15 @@ resource "google_cloud_run_v2_service" "challenge" {
 
     scaling {
       min_instance_count = 0
-      max_instance_count = 5
+      max_instance_count = var.cloud_run_max_instances
     }
 
-    vpc_access {
-      connector = google_vpc_access_connector.challenge[0].id
-      egress    = "PRIVATE_RANGES_ONLY"
+    dynamic "vpc_access" {
+      for_each = var.use_cloud_sql ? [1] : []
+      content {
+        connector = google_vpc_access_connector.challenge[0].id
+        egress    = "PRIVATE_RANGES_ONLY"
+      }
     }
 
     dynamic "volumes" {
@@ -416,6 +457,14 @@ resource "google_cloud_run_v2_service" "challenge" {
         value = "false"
       }
       env {
+        name  = "DB_POOL_SIZE"
+        value = "2"
+      }
+      env {
+        name  = "DB_MAX_OVERFLOW"
+        value = "2"
+      }
+      env {
         name  = "DATABASE_URL"
         value = local.service_database_urls["challenge"]
       }
@@ -428,12 +477,24 @@ resource "google_cloud_run_v2_service" "challenge" {
         value = "certs/jwt_public.pem"
       }
       env {
+        name  = "STORAGE_PROVIDER"
+        value = "gcs"
+      }
+      env {
         name  = "STORAGE_AUTO_CREATE_BUCKET"
         value = "false"
       }
       env {
         name  = "STORAGE_BUCKET"
         value = google_storage_bucket.challenge_attachments.name
+      }
+      env {
+        name  = "STORAGE_REGION"
+        value = var.region
+      }
+      env {
+        name  = "GCS_SIGNING_SERVICE_ACCOUNT"
+        value = google_service_account.cloud_run_sa.email
       }
 
       resources {
@@ -467,6 +528,11 @@ resource "google_cloud_run_v2_service" "application" {
 
   template {
     service_account = google_service_account.cloud_run_sa.email
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
 
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
@@ -547,6 +613,10 @@ resource "google_cloud_run_v2_service" "application" {
         value = var.application_event_secret
       }
       env {
+        name  = "INTERNAL_SERVICE_TOKEN"
+        value = var.internal_service_token
+      }
+      env {
         name  = "CHALLENGE_SERVICE_TIMEOUT_SECONDS"
         value = "5.0"
       }
@@ -562,6 +632,7 @@ resource "google_cloud_run_v2_service" "application" {
 
   depends_on = [
     terraform_data.database_constraint,
+    terraform_data.internal_service_token_constraint,
     google_sql_database.databases,
     google_sql_user.db_user,
     google_cloud_run_v2_service.challenge,
@@ -583,6 +654,11 @@ resource "google_cloud_run_v2_service" "notification" {
 
   template {
     service_account = google_service_account.cloud_run_sa.email
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
 
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
@@ -618,6 +694,14 @@ resource "google_cloud_run_v2_service" "notification" {
         value = "production"
       }
       env {
+        name  = "DB_POOL_SIZE"
+        value = "2"
+      }
+      env {
+        name  = "DB_MAX_OVERFLOW"
+        value = "2"
+      }
+      env {
         name  = "DATABASE_URL"
         value = local.service_database_urls["notification"]
       }
@@ -634,12 +718,36 @@ resource "google_cloud_run_v2_service" "notification" {
         value = tostring(var.smtp_port)
       }
       env {
+        name  = "SMTP_TLS_MODE"
+        value = var.smtp_tls_mode
+      }
+      env {
+        name  = "SMTP_USERNAME"
+        value = var.smtp_username
+      }
+      env {
+        name  = "SMTP_PASSWORD"
+        value = var.smtp_password
+      }
+      env {
         name  = "SMTP_FROM_EMAIL"
         value = var.smtp_from_email
       }
       env {
+        name  = "MAILTRAP_API_TOKEN"
+        value = var.mailtrap_api_token
+      }
+      env {
+        name  = "MAILTRAP_SANDBOX"
+        value = tostring(var.mailtrap_sandbox)
+      }
+      env {
+        name  = "MAILTRAP_SANDBOX_ID"
+        value = var.mailtrap_sandbox_id
+      }
+      env {
         name  = "FRONTEND_BASE_URL"
-        value = google_cloud_run_v2_service.frontend[0].uri
+        value = local.frontend_base_url
       }
       env {
         name  = "APPLICATION_EVENT_SECRET"
@@ -681,6 +789,11 @@ resource "google_cloud_run_v2_service" "moderation" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
+
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
       content {
@@ -719,6 +832,10 @@ resource "google_cloud_run_v2_service" "moderation" {
         value = "*"
       }
       env {
+        name  = "CSRF_TRUSTED_ORIGINS"
+        value = local.frontend_base_url
+      }
+      env {
         name  = "SECRET_KEY"
         value = var.django_secret_key
       }
@@ -752,8 +869,12 @@ resource "google_cloud_run_v2_service" "moderation" {
         value = google_cloud_run_v2_service.auth[0].uri
       }
       env {
+        name  = "PROFILE_SERVICE_URL"
+        value = google_cloud_run_v2_service.profile[0].uri
+      }
+      env {
         name  = "SERVICE_TIMEOUT_SECONDS"
-        value = "5.0"
+        value = "10.0"
       }
 
       resources {
@@ -770,6 +891,7 @@ resource "google_cloud_run_v2_service" "moderation" {
     google_sql_database.databases,
     google_sql_user.db_user,
     google_cloud_run_v2_service.auth,
+    google_cloud_run_v2_service.profile,
     google_cloud_run_v2_service.challenge,
     google_project_service.services["run.googleapis.com"]
   ]

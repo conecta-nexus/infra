@@ -29,6 +29,17 @@ resource "google_project_iam_member" "cloudsql_instance_user" {
   member  = "serviceAccount:${google_service_account.cloud_run_sa.email}"
 }
 
+# Grant Cloud Run SA permission to sign GCS V4 URLs keylessly via IAM signBlob
+resource "google_service_account_iam_member" "cloud_run_sa_token_creator" {
+  service_account_id = google_service_account.cloud_run_sa.name
+  role               = "roles/iam.serviceAccountTokenCreator"
+  member             = "serviceAccount:${google_service_account.cloud_run_sa.email}"
+
+  depends_on = [
+    google_project_service.services["iamcredentials.googleapis.com"]
+  ]
+}
+
 # Grant Logging permission
 resource "google_project_iam_member" "logging_writer" {
   project = var.project_id
