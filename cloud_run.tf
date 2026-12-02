@@ -286,6 +286,10 @@ resource "google_cloud_run_v2_service" "frontend" {
         name  = "NUXT_PUBLIC_API_BASE"
         value = "/api/v1"
       }
+      env {
+        name  = "NUXT_SSR_API_BASE"
+        value = "${local.frontend_base_url}/api/v1"
+      }
 
       resources {
         limits = {
