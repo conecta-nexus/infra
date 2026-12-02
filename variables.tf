@@ -118,6 +118,19 @@ variable "jwt_public_key" {
 # Serverless VPC Access (Challenge Microservice)
 # ------------------------------------------------------------------------------
 
+variable "internal_service_token" {
+  type        = string
+  description = "Signed RS256 internal service JWT used by conecta-application when calling protected internal endpoints on profile and challenge."
+  sensitive   = true
+  default     = ""
+}
+
+variable "cloud_run_max_instances" {
+  type        = number
+  description = "Maximum Cloud Run container instances per service to keep external PostgreSQL connection pools bounded."
+  default     = 2
+}
+
 variable "challenge_vpc_network" {
   type        = string
   description = "VPC network name for the Challenge Serverless VPC Access connector."

@@ -46,6 +46,15 @@ resource "terraform_data" "database_constraint" {
   }
 }
 
+resource "terraform_data" "internal_service_token_constraint" {
+  lifecycle {
+    precondition {
+      condition     = !var.deploy_services || trimspace(var.internal_service_token) != ""
+      error_message = "When deploy_services = true, internal_service_token must be set (a signed RS256 service JWT matching jwt_public_key). Run python3 scripts/generate_jwt_tfvars.py to generate a keypair + service token."
+    }
+  }
+}
+
 # ------------------------------------------------------------------------------
 # 1. Microservice: Auth (FastAPI + uv)
 # ------------------------------------------------------------------------------
@@ -58,6 +67,11 @@ resource "google_cloud_run_v2_service" "auth" {
 
   template {
     service_account = google_service_account.cloud_run_sa.email
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
 
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
@@ -95,6 +109,14 @@ resource "google_cloud_run_v2_service" "auth" {
       env {
         name  = "DB_ECHO"
         value = "false"
+      }
+      env {
+        name  = "DB_POOL_SIZE"
+        value = "2"
+      }
+      env {
+        name  = "DB_MAX_OVERFLOW"
+        value = "2"
       }
       env {
         name  = "DATABASE_URL"
@@ -139,6 +161,11 @@ resource "google_cloud_run_v2_service" "profile" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
+
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
       content {
@@ -179,6 +206,10 @@ resource "google_cloud_run_v2_service" "profile" {
       env {
         name  = "DJANGO_SECRET_KEY"
         value = var.django_secret_key
+      }
+      env {
+        name  = "POSTGRES_CONN_MAX_AGE"
+        value = "0"
       }
       env {
         name  = "DATABASE_URL"
@@ -373,7 +404,7 @@ resource "google_cloud_run_v2_service" "challenge" {
 
     scaling {
       min_instance_count = 0
-      max_instance_count = 5
+      max_instance_count = var.cloud_run_max_instances
     }
 
     dynamic "vpc_access" {
@@ -420,6 +451,14 @@ resource "google_cloud_run_v2_service" "challenge" {
       env {
         name  = "DB_ECHO"
         value = "false"
+      }
+      env {
+        name  = "DB_POOL_SIZE"
+        value = "2"
+      }
+      env {
+        name  = "DB_MAX_OVERFLOW"
+        value = "2"
       }
       env {
         name  = "DATABASE_URL"
@@ -485,6 +524,11 @@ resource "google_cloud_run_v2_service" "application" {
 
   template {
     service_account = google_service_account.cloud_run_sa.email
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
 
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
@@ -565,6 +609,10 @@ resource "google_cloud_run_v2_service" "application" {
         value = var.application_event_secret
       }
       env {
+        name  = "INTERNAL_SERVICE_TOKEN"
+        value = var.internal_service_token
+      }
+      env {
         name  = "CHALLENGE_SERVICE_TIMEOUT_SECONDS"
         value = "5.0"
       }
@@ -580,6 +628,7 @@ resource "google_cloud_run_v2_service" "application" {
 
   depends_on = [
     terraform_data.database_constraint,
+    terraform_data.internal_service_token_constraint,
     google_sql_database.databases,
     google_sql_user.db_user,
     google_cloud_run_v2_service.challenge,
@@ -601,6 +650,11 @@ resource "google_cloud_run_v2_service" "notification" {
 
   template {
     service_account = google_service_account.cloud_run_sa.email
+
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
 
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
@@ -634,6 +688,14 @@ resource "google_cloud_run_v2_service" "notification" {
       env {
         name  = "APP_ENV"
         value = "production"
+      }
+      env {
+        name  = "DB_POOL_SIZE"
+        value = "2"
+      }
+      env {
+        name  = "DB_MAX_OVERFLOW"
+        value = "2"
       }
       env {
         name  = "DATABASE_URL"
@@ -723,6 +785,11 @@ resource "google_cloud_run_v2_service" "moderation" {
   template {
     service_account = google_service_account.cloud_run_sa.email
 
+    scaling {
+      min_instance_count = 0
+      max_instance_count = var.cloud_run_max_instances
+    }
+
     dynamic "volumes" {
       for_each = var.use_cloud_sql ? [1] : []
       content {
@@ -759,6 +826,10 @@ resource "google_cloud_run_v2_service" "moderation" {
       env {
         name  = "ALLOWED_HOSTS"
         value = "*"
+      }
+      env {
+        name  = "CSRF_TRUSTED_ORIGINS"
+        value = local.frontend_base_url
       }
       env {
         name  = "SECRET_KEY"
