@@ -434,6 +434,10 @@ resource "google_cloud_run_v2_service" "challenge" {
         value = "certs/jwt_public.pem"
       }
       env {
+        name  = "STORAGE_PROVIDER"
+        value = "gcs"
+      }
+      env {
         name  = "STORAGE_AUTO_CREATE_BUCKET"
         value = "false"
       }
@@ -442,24 +446,12 @@ resource "google_cloud_run_v2_service" "challenge" {
         value = google_storage_bucket.challenge_attachments.name
       }
       env {
-        name  = "STORAGE_ENDPOINT"
-        value = "storage.googleapis.com"
-      }
-      env {
-        name  = "STORAGE_SECURE"
-        value = "true"
-      }
-      env {
         name  = "STORAGE_REGION"
         value = var.region
       }
       env {
-        name  = "STORAGE_ACCESS_KEY"
-        value = google_storage_hmac_key.challenge_storage_hmac.access_id
-      }
-      env {
-        name  = "STORAGE_SECRET_KEY"
-        value = google_storage_hmac_key.challenge_storage_hmac.secret
+        name  = "GCS_SIGNING_SERVICE_ACCOUNT"
+        value = google_service_account.cloud_run_sa.email
       }
 
       resources {

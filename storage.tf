@@ -37,16 +37,3 @@ resource "google_storage_bucket_iam_member" "challenge_attachments_admin" {
   role   = "roles/storage.objectAdmin"
   member = "serviceAccount:${google_service_account.cloud_run_sa.email}"
 }
-
-# ------------------------------------------------------------------------------
-# S3-Compatible HMAC Key for Challenge MinIO Client -> GCS Interoperability
-# ------------------------------------------------------------------------------
-
-resource "google_storage_hmac_key" "challenge_storage_hmac" {
-  service_account_email = google_service_account.cloud_run_sa.email
-
-  depends_on = [
-    google_project_service.services["storage.googleapis.com"],
-    google_storage_bucket_iam_member.challenge_attachments_admin
-  ]
-}

@@ -9,6 +9,7 @@ locals {
       "cloudbuild.googleapis.com",       # Cloud Build for container builds
       "run.googleapis.com",              # Cloud Run for serverless container deployment
       "iam.googleapis.com",              # Identity and Access Management
+      "iamcredentials.googleapis.com",   # IAM Credentials API (GCS V4 signed URLs via signBlob)
       "secretmanager.googleapis.com",    # Secret Manager (optional secret storage)
       "storage.googleapis.com",          # Cloud Storage API for technical attachments
     ],
